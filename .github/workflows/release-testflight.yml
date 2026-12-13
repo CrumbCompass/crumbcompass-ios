@@ -1,0 +1,91 @@
+name: Release to TestFlight
+
+# PREPARED, NOT ACTIVE. Runs only by hand (Actions → Release to TestFlight → Run workflow)
+# and only once the repo variable IOS_RELEASE_ENABLED is "true" and an Xcode project
+# exists. Until then the release job is skipped and uses no macOS minutes.
+# One-time setup (Apple Developer Program, App Store Connect app, API key, secrets):
+# crumbcompass-docs CI.md, "Mobile store releases".
+#
+# Signing is Xcode's automatic, cloud-managed signing through an App Store Connect API
+# key (-allowProvisioningUpdates), so no certificate or profile is stored in GitHub.
+# xcodebuild -exportArchive uploads the build to App Store Connect / TestFlight itself.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-testflight
+  cancel-in-progress: false
+
+jobs:
+  disabled:
+    name: release disabled
+    if: vars.IOS_RELEASE_ENABLED != 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "::notice::TestFlight releases are off. Set the repo variable IOS_RELEASE_ENABLED=true after the one-time setup in crumbcompass-docs CI.md."
+
+  release:
+    name: archive and upload to TestFlight
+    if: vars.IOS_RELEASE_ENABLED == 'true'
+    runs-on: macos-latest
+    timeout-minutes: 40
+    env:
+      SCHEME: ${{ vars.IOS_SCHEME || 'CrumbCompass' }}
+      TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+      ASC_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: find project and check settings
+        run: |
+          ws=$(find . -name '*.xcworkspace' -not -path '*.xcodeproj/*' -not -path './.git/*' | head -1)
+          proj=$(find . -name '*.xcodeproj' -not -path './.git/*' | head -1)
+          if [ -n "$ws" ]; then echo "CONTAINER=-workspace $ws" >> "$GITHUB_ENV"
+          elif [ -n "$proj" ]; then echo "CONTAINER=-project $proj" >> "$GITHUB_ENV"
+          else echo "::error::No Xcode project in the repo yet."; exit 1; fi
+          for v in TEAM_ID ASC_KEY_ID ASC_ISSUER_ID; do
+            test -n "${!v}" || { echo "::error::$v is not set (see crumbcompass-docs CI.md)"; exit 1; }
+          done
+      - name: write API key
+        env:
+          ASC_KEY_P8: ${{ secrets.APP_STORE_CONNECT_KEY_P8 }}
+        run: |
+          test -n "$ASC_KEY_P8" || { echo "::error::secret APP_STORE_CONNECT_KEY_P8 is missing"; exit 1; }
+          printf '%s\n' "$ASC_KEY_P8" > "$RUNNER_TEMP/AuthKey.p8"
+          cat > "$RUNNER_TEMP/ExportOptions.plist" <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>method</key><string>app-store-connect</string>
+            <key>destination</key><string>upload</string>
+            <key>teamID</key><string>${TEAM_ID}</string>
+            <key>signingStyle</key><string>automatic</string>
+            <key>uploadSymbols</key><true/>
+          </dict></plist>
+          PLIST
+      # Build number = 1000 + run number, so every upload is higher than the last.
+      - name: archive
+        run: |
+          set -o pipefail
+          xcodebuild archive $CONTAINER -scheme "$SCHEME" -configuration Release \
+            -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/app.xcarchive" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$RUNNER_TEMP/AuthKey.p8" \
+            -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
+            DEVELOPMENT_TEAM="$TEAM_ID" CODE_SIGN_STYLE=Automatic \
+            CURRENT_PROJECT_VERSION=$((1000 + GITHUB_RUN_NUMBER)) -quiet
+      - name: export and upload to App Store Connect
+        run: |
+          set -o pipefail
+          xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/app.xcarchive" \
+            -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" -exportPath "$RUNNER_TEMP/export" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$RUNNER_TEMP/AuthKey.p8" \
+            -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID"
+      - name: remove API key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/AuthKey.p8"

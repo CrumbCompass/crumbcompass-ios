@@ -1,0 +1,103 @@
+name: CI
+
+# SwiftLint on every PR (Linux, cheap). Build + unit tests need macOS, which costs
+# about 10x a Linux minute on a private repo (crumbcompass-docs CI.md), so that job:
+#   - only runs once an Xcode project/workspace exists in the repo,
+#   - only on PRs that change Swift or project files, and on manual runs (not again
+#     after the merge),
+#   - has a 25-minute cap and cancels superseded runs.
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  SWIFTLINT_VERSION: 0.65.1
+  SWIFTLINT_SHA256: caeed6f4a679c35539ffaf124f6c4ab4a8416917f7d8796279dc52b74026059d
+
+jobs:
+  swiftlint:
+    name: swiftlint
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - name: install swiftlint
+        run: |
+          curl -sSfL -o swiftlint.zip "https://github.com/realm/SwiftLint/releases/download/${SWIFTLINT_VERSION}/swiftlint_linux_amd64.zip"
+          echo "${SWIFTLINT_SHA256}  swiftlint.zip" | sha256sum --check
+          unzip -q swiftlint.zip swiftlint-static -d "$RUNNER_TEMP/swiftlint"
+      # The static build runs without SourceKit, so a few SourceKit-only rules are skipped here.
+      - run: '"$RUNNER_TEMP/swiftlint/swiftlint-static" lint --reporter github-actions-logging'
+
+  plan:
+    name: find xcode project
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      container: ${{ steps.find.outputs.container }}
+      run: ${{ steps.find.outputs.run }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - id: find
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          ws=$(find . -name '*.xcworkspace' -not -path '*.xcodeproj/*' -not -path './.git/*' | head -1)
+          proj=$(find . -name '*.xcodeproj' -not -path './.git/*' | head -1)
+          if [ -n "$ws" ]; then container="-workspace $ws"; elif [ -n "$proj" ]; then container="-project $proj"; else container=""; fi
+          echo "container=$container" >> "$GITHUB_OUTPUT"
+          if [ -z "$container" ]; then
+            echo "::notice::No Xcode project yet, so build and tests are skipped (no macOS minutes used)."
+            echo "run=false" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          run=true
+          # A push to master was already built on its PR: don't pay for it twice.
+          if [ "$EVENT" = "push" ]; then run=false; fi
+          if [ "$EVENT" = "pull_request" ]; then
+            git diff --name-only "$BASE" HEAD | grep -qE '\.(swift|plist|pbxproj|xcscheme|xcconfig|entitlements|resolved)$|Package\.swift$|\.xcassets/|^\.github/workflows/ci\.yml$' || run=false
+          fi
+          [ "$run" = true ] || echo "::notice::Build and tests skipped: push to master, or no Swift/project changes in this PR."
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: build and test
+    needs: plan
+    if: needs.plan.outputs.run == 'true'
+    runs-on: macos-latest
+    timeout-minutes: 25
+    env:
+      CONTAINER: ${{ needs.plan.outputs.container }}
+      SCHEME: ${{ vars.IOS_SCHEME || 'CrumbCompass' }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: pick a simulator
+        run: |
+          udid=$(xcrun simctl list devices available --json \
+            | jq -r '[.devices | to_entries[] | select(.key | test("iOS")) | .value[] | select(.name | startswith("iPhone"))] | last | .udid')
+          test -n "$udid" && test "$udid" != null
+          echo "SIM_UDID=$udid" >> "$GITHUB_ENV"
+      # Debug build plus every test target in the scheme, on the simulator, unsigned.
+      - run: |
+          set -o pipefail
+          xcodebuild test $CONTAINER -scheme "$SCHEME" -destination "id=$SIM_UDID" \
+            -resultBundlePath "$RUNNER_TEMP/tests.xcresult" CODE_SIGNING_ALLOWED=NO -quiet
+      - name: upload test results
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: tests.xcresult
+          path: ${{ runner.temp }}/tests.xcresult
+          retention-days: 7

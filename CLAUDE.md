@@ -23,4 +23,6 @@ This is an early scaffold (models, API client, auth, a few views). v1.0 is the w
 
 - **There is no Xcode project in the repo** (no `.xcodeproj` / `Package.swift`), so it can't be built from a clone yet. Creating one is the first task when iOS work starts; agree on the setup (Xcode project vs Swift package, minimum iOS version) with a human first.
 - Models must match `../crumbcompass-backend/app/schemas/`. The scaffold predates several backend changes, so expect drift.
-- Checks: none exist yet. When a project is added, add `xcodebuild test` here and in CI.
+- **Checks:** `swiftlint lint` (errors fail; config `.swiftlint.yml`) runs on every PR. `.github/workflows/ci.yml` also has a macOS "build and test" job (`xcodebuild test` on a simulator); it skips itself until an Xcode project exists, and after that runs only on PRs that touch Swift or project files, because macOS minutes cost about 10x Linux ones. Its scheme defaults to `CrumbCompass` (repo variable `IOS_SCHEME` to change it), and the scheme needs a test target.
+- **Security** (`.github/workflows/security.yml`, every PR, Linux): `mobsfscan` (MobSF's iOS rules) and `gitleaks`. Ignore a mobsfscan rule only in a `.mobsf` file with the reason.
+- **TestFlight:** `.github/workflows/release-testflight.yml` is prepared but off until the repo variable `IOS_RELEASE_ENABLED` is `true` (setup: crumbcompass-docs `CI.md`).
