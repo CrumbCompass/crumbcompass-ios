@@ -1,0 +1,12 @@
+# Dependabot version updates (security updates are an org setting, see crumbcompass-docs CI.md).
+# When the Xcode project gains Swift packages, add a `swift` entry here as well.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    groups:
+      actions:
+        patterns: ["*"]

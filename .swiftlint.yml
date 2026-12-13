@@ -1,0 +1,8 @@
+# SwiftLint (ci.yml). Errors fail CI; warnings show in the log only.
+included:
+  - CrumbCompass
+excluded:
+  - DerivedData
+  - build
+disabled_rules:
+  - todo # TODOs are tracked in the code on purpose while this is a scaffold
