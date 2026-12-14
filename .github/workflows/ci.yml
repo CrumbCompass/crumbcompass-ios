@@ -10,7 +10,7 @@ name: CI
 on:
   pull_request:
   push:
-    branches: [master]
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -64,12 +64,12 @@ jobs:
             echo "run=false" >> "$GITHUB_OUTPUT"; exit 0
           fi
           run=true
-          # A push to master was already built on its PR: don't pay for it twice.
+          # A push to main was already built on its PR: don't pay for it twice.
           if [ "$EVENT" = "push" ]; then run=false; fi
           if [ "$EVENT" = "pull_request" ]; then
             git diff --name-only "$BASE" HEAD | grep -qE '\.(swift|plist|pbxproj|xcscheme|xcconfig|entitlements|resolved)$|Package\.swift$|\.xcassets/|^\.github/workflows/ci\.yml$' || run=false
           fi
-          [ "$run" = true ] || echo "::notice::Build and tests skipped: push to master, or no Swift/project changes in this PR."
+          [ "$run" = true ] || echo "::notice::Build and tests skipped: push to main, or no Swift/project changes in this PR."
           echo "run=$run" >> "$GITHUB_OUTPUT"
 
   build:

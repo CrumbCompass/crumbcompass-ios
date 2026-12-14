@@ -1,13 +1,13 @@
 name: Security
 
-# Security checks for every PR and push to master, plus a weekly run. Free tools only,
+# Security checks for every PR and push to main, plus a weekly run. Free tools only,
 # all on Linux runners: CodeQL and GitHub secret scanning need paid add-ons on a
 # private repo (see crumbcompass-docs CI.md).
 
 on:
   pull_request:
   push:
-    branches: [master]
+    branches: [main]
   schedule:
     - cron: "29 5 * * 1" # Mondays 05:29 UTC
   workflow_dispatch:
