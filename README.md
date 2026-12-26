@@ -338,7 +338,7 @@ No external package dependencies = faster builds, smaller binary, fewer vulnerab
 
 ## 📧 Contact
 
-- **Email**: s224572@dtu.dk
+- **Email**: support@crumbcompass.dk
 - **GitHub**: [@MortenBeck](https://github.com/MortenBeck)
 - **Organization**: [CrumbCompass](https://github.com/CrumbCompass)
 
